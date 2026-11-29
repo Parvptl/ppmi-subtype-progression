@@ -24,9 +24,11 @@ references/
 .backup_step2/
 .backup_step3/
 
-# PDFs are third-party material or local renders, except the poster.
+# PDFs are third-party material or local renders, except the poster and the
+# final report.
 *.pdf
 !poster/*.pdf
+!report/*.pdf
 
 __pycache__/
 *.py[cod]

@@ -1,0 +1,331 @@
+% =============================================================================
+%  BTP final report: Towards Longitudinal Prediction of Parkinson's Disease
+%  Motor Subtypes.
+%
+%  Every number matches the CARE 2026 poster (poster/CARE-26-081.pdf), the
+%  end-term presentation and the experiment reports under docs/.
+%  Figures are the poster figures in ../poster/figures/.
+%
+%  Build:  pdflatex BTP_Final_Report.tex   (twice, from this folder)
+% =============================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+
+\graphicspath{{../poster/figures/}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{Towards Longitudinal Prediction of\\Parkinson's Disease Motor Subtypes}\\[0.5em]
+       \large B.Tech Project: Final Report}
+\author{Parv Patel \quad\textbullet\quad Mayank Tewatia\\[0.3em]
+        \small Supervisors: K.~R.~Sahasranand (IIT Palakkad) and Varsha Vasudevan (NeuroComp)\\
+        \small Department of Data Science, Indian Institute of Technology Palakkad}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+The motor subtype of Parkinson's disease, tremor dominant (TD) or postural
+instability and gait difficulty (PIGD), is assigned at each clinic visit by a
+fixed rule on the MDS-UPDRS rating scale. The rule describes the visit in front
+of the clinician; it does not say where the patient is heading. Using 1,080
+patients from the Parkinson's Progression Markers Initiative (PPMI), followed
+for up to 14 years, we show that the recorded subtype switches often and that
+35.2\% of label changes reverse at the very next visit, so much of the
+switching is measurement noise. A continuous-time hidden Markov model (CT-HMM)
+with 14 parameters, given only a patient's label history and visit dates,
+predicts the next-visit subtype for unseen patients with 83.7\% accuracy and an
+AUC of 0.86. Adding the ratio band to each observation raises the AUC to 0.88,
+and a richer model of nine clinical domains performs comparably. The model
+turns ``Indeterminate'' into a probability: a patient whose hidden subtype is
+Indeterminate today has a 63\% chance of being PIGD after five years.
+This work was accepted as a poster at the CARE Conference 2026 (CARE-26-081).
+\end{abstract}
+
+% -----------------------------------------------------------------------------
+\section{Introduction and aim}
+
+People with Parkinson's disease are commonly grouped into two motor subtypes.
+Tremor dominant (TD) is the milder form~\cite{jankovic}. PIGD comes with falls and
+faster decline. Subtypes change over
+time~\cite{simuni}, and care depends on the subtype~\cite{prime}: for PIGD the
+clinician plans fall prevention, gait and balance training and closer
+monitoring. The change cannot be prevented, but knowing it in advance lets the
+clinician prepare.
+
+The subtype is assigned by the rule of Stebbins et al.~\cite{stebbins} on the
+MDS-UPDRS~\cite{goetz}. A tremor score $T$ (mean of 11 items) and a PIGD score
+$P$ (mean of 5 walking and balance items) give the ratio $r = T/P$, and
+\[
+  \text{PIGD if } r \le 0.90, \qquad
+  \text{Indeterminate if } 0.90 < r < 1.15, \qquad
+  \text{TD if } r \ge 1.15 .
+\]
+The rule has three gaps: it describes only the current visit, the label can
+flip when $r$ sits near a cut-off, and Indeterminate amounts to ``we don't
+know''.
+
+\medskip
+\noindent\textbf{Aim.} To predict whether a patient will be TD or PIGD at the
+next visit, from their earlier visits, using statistical methods.
+
+% -----------------------------------------------------------------------------
+\section{Data and curation}
+
+The data come from PPMI~\cite{marek}, an international observational cohort
+with repeated clinical examinations, downloaded on 20 August 2026.
+Table~\ref{tab:cohort} gives the cohort.
+
+\begin{table}[tbp]
+\centering\small
+\caption{The analysis cohort.}
+\label{tab:cohort}
+\begin{tabular}{lr}
+\toprule
+PPMI participants in the curated data cut & 4,788 \\
+Patients with sporadic Parkinson's disease & \textbf{1,080} \\
+Visits & 5,774 \\
+Visits with a subtype label (OFF-medication exam) & \textbf{4,441} \\
+\quad TD / PIGD / Indeterminate & 2,891 / 1,109 / 441 \\
+Consecutive labelled visit pairs (934 patients) & 3,361 \\
+Predictions scored: next visit TD or PIGD (899 patients) & \textbf{3,029} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Four decisions were needed before any model was fitted:
+\begin{itemize}
+  \item \textbf{Medication state.} Only OFF-medication (or untreated) exams are
+        scored, because levodopa suppresses tremor; 1,195 visits with only an
+        ON exam stay unlabelled.
+  \item \textbf{``Unable to rate''} is stored as the value 101 in the item
+        fields. Averaged as a score it turns TD patients into PIGD, so it is
+        treated as missing.
+  \item \textbf{Undefined ratio.} For 16.3\% of labelled visits $P = 0$. These
+        are labelled by the published rule and left out only of the models
+        that work on the ratio itself.
+  \item \textbf{Irregular visits.} Patients have 1 to 14 visits at uneven gaps,
+        so the actual visit dates and continuous-time models are used.
+\end{itemize}
+The labels we recompute from the items agree with PPMI's own in 4,431 of 4,431
+visits (TD against non-TD) and in 1,595 of 1,597 visits (three classes).
+
+% -----------------------------------------------------------------------------
+\section{The recorded label is noisy}
+
+The share of TD falls from 71.7\% at baseline to 39.1\% by year 11, but the
+movement is not one-way (Figure~\ref{fig:matrix}). 18.4\% of PIGD visits are
+followed by a TD visit, Indeterminate persists only 19.2\% of the time, and
+\textbf{35.2\% of all label changes reverse at the very next visit}. The label
+is also not first order: a patient now TD who was previously PIGD is PIGD at the
+next visit with probability 0.393, against 0.086 if previously TD. Both point to
+a hidden subtype that is read with noise at each visit.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.52\textwidth]{fig_transition_matrix.png}
+\caption{Transitions between consecutive labelled visits (3,361 pairs). Rows:
+label now; columns: label at the next visit.}
+\label{fig:matrix}
+\end{figure}
+
+% -----------------------------------------------------------------------------
+\section{Methods}
+
+\subsection{Model 1: continuous-time hidden Markov model (CT-HMM)}
+
+Each patient has a hidden subtype $S(t) \in \{\text{TD}, \text{Ind},
+\text{PIGD}\}$ that moves in continuous time with a $3\times3$ generator
+$Q$, so over a gap $\Delta t$ the transition matrix is
+$P(\Delta t) = \exp(Q\,\Delta t)$ and irregular visits are handled exactly.
+At each visit the recorded label $Y$ is drawn from an emission
+(misclassification) matrix $E_{kl} = \Pr(Y = l \mid S = k)$~\cite{jackson}.
+The forward algorithm filters a patient's labels and visit dates into a
+posterior over the hidden state, which is propagated to the next visit date and
+mapped through $E$. The output is
+\[
+  \Pr(\text{TD next}) = \frac{p_{\text{TD}}}{p_{\text{TD}} + p_{\text{PIGD}}},
+\]
+the probability of TD given that the next label is TD or PIGD. The model has 14
+free parameters (6 transition rates, 6 emission probabilities, 2 initial-state
+probabilities), fitted by maximum likelihood.
+Figure~\ref{fig:cthmm} shows the idea.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.56\textwidth]{fig_cthmm_picture.png}
+\caption{The CT-HMM: a hidden subtype in continuous time, read as a noisy label
+at each visit. The recorded label matches the hidden state 94\% of the time for
+TD, 50\% for Indeterminate and 84\% for PIGD.}
+\label{fig:cthmm}
+\end{figure}
+
+\subsection{Model 2: ratio-banded CT-HMM}
+
+The same model, but each visit is observed as the label together with the band
+of the ratio $r$ it falls in (bands of width 0.30), so the model also knows how
+far the patient is from a cut-off. The emission matrix becomes rectangular; the
+model has 77 parameters.
+
+\subsection{Comparison: rich clinical profile}
+
+The level and rate of change in nine clinical domains (tremor, gait and
+posture, bradykinesia and rigidity, motor and non-motor daily living,
+cognition, mood, autonomic function, sleep), each a continuous-time local
+linear trend updated at every visit by a Kalman filter; the next label is
+derived from the predicted profile. It has 36 parameters.
+
+\subsection{Other models fitted}
+
+Persistence (carry the last label forward), discrete- and continuous-time
+Markov chains on the recorded label, logistic regression on the label history,
+CT-HMMs with two and five hidden states, a hierarchical Bayesian growth model
+of the ratio, Gaussian processes on the ratio, and mixed models and multi-output
+Gaussian processes on the two scores. All are in the repository; the three
+above were carried forward.
+
+\subsection{Validation}
+
+Every prediction is for a patient the model never saw: leave-one-patient-out for
+the CT-HMMs (refit for each of 934 patients; 3,029 predictions from 899
+patients), and five-fold cross-validation by patient for the rich profile
+(3,020 matched predictions, 898 patients). Intervals are 95\% patient-level
+bootstrap intervals (2,000 resamples). PIGD is the positive class.
+
+% -----------------------------------------------------------------------------
+\section{Results}
+
+\begin{table}[tbp]
+\centering\small
+\caption{Next-visit TD or PIGD on held-out patients. 95\% intervals in brackets.}
+\label{tab:results}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.9cm}Ycccc@{}}
+\toprule
+Model (input) & Accuracy (\%) & Sens.\ PIGD (\%) & Spec.\ TD (\%) & AUC & Params \\
+\midrule
+\textbf{CT-HMM} \newline {\footnotesize label history}
+  & 83.7 {\footnotesize [82.0, 85.4]} & 66.7 {\footnotesize [62.9, 70.1]}
+  & 91.0 {\footnotesize [89.5, 92.6]} & 0.859 {\footnotesize [0.840, 0.876]} & \textbf{14} \\
+\textbf{Ratio-banded CT-HMM} \newline {\footnotesize label history and ratio band}
+  & 83.6 {\footnotesize [81.9, 85.4]} & 69.8 {\footnotesize [66.0, 73.0]}
+  & 89.6 {\footnotesize [87.7, 91.4]} & 0.878 {\footnotesize [0.862, 0.895]} & 77 \\
+Rich clinical profile \newline {\footnotesize nine clinical domains}
+  & 84.0 {\footnotesize [82.5, 85.6]} & 67.7 {\footnotesize [64.0, 70.9]}
+  & 91.1 {\footnotesize [89.7, 92.5]} & 0.890 {\footnotesize [0.875, 0.905]} & 36 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+All three models reach about 84\% accuracy, against 70\% for always predicting
+TD, and their intervals overlap, so accuracy does not separate them.
+Carrying the current label forward already scores 83.4\%: the subtype is
+persistent, and the models' gain lies in their probabilities rather than in
+accuracy. The CT-HMM's Brier score is 0.121 against 0.160 for persistence, a
+24\% reduction. Ratio bands raise the AUC from 0.86 to 0.88 and PIGD
+sensitivity from 67\% to 70\%. The rich profile has the highest AUC, 0.89, but
+needs nine clinical domains measured at every visit. We therefore prefer the
+CT-HMM, which needs only the label history and 14 parameters, with the
+ratio-banded version as its refinement.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.58\textwidth]{fig_confusion.png}
+\caption{Predicted against actual next-visit subtype. Percentages are of each
+actual class; counts below.}
+\label{fig:confusion}
+\end{figure}
+
+\noindent\textbf{Per patient.} Each patient contributes several predictions.
+For 64\% of patients every prediction is correct, and for 71\% at least 80\% are
+correct; both models give almost the same picture (figures from a 10-fold
+patient-level refit of both models).
+
+\medskip
+\noindent\textbf{Interpretation.} The fitted CT-HMM separates noise from
+change. Hidden subtypes last 10.1 (TD), 2.1 (Indeterminate) and 16.5 (PIGD)
+years on average, against 3.4, 0.4 and 2.3 years for the recorded labels. It
+also gives Indeterminate a meaning (Figure~\ref{fig:five}): a patient whose
+hidden subtype is Indeterminate today has a 63\% chance of being PIGD after
+five years, against 19\% from TD and 86\% from PIGD.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=0.46\textwidth]{fig_five_year.png}
+\caption{CT-HMM probability of being PIGD after five years, by hidden subtype
+today.}
+\label{fig:five}
+\end{figure}
+
+% -----------------------------------------------------------------------------
+\section{Conclusions}
+
+\begin{enumerate}
+  \item A 14-parameter CT-HMM predicts the next-visit subtype from the label
+        history alone: 83.7\% accuracy, AUC 0.86, with well-calibrated
+        probabilities.
+  \item Much of the label switching is measurement noise: hidden subtypes last
+        10 to 16 years, recorded labels 2 to 3.
+  \item Ratio bands improve ranking (AUC 0.88) without improving accuracy; the
+        rich clinical profile is comparable but needs far more data per visit.
+  \item A probability at every visit, including for Indeterminate patients,
+        lets care be planned before the change.
+\end{enumerate}
+
+\noindent\textbf{Limitations.} One cohort (PPMI) and no external validation.
+The target is the recorded label, not a verified clinical state. Accuracy is
+close to that of carrying the label forward, so the value of the models is in
+their probabilities.
+
+\medskip
+\noindent\textbf{Code and results.}
+\url{https://github.com/Parvptl/ppmi-subtype-progression}
+
+\medskip
+{\raggedright\noindent\textbf{Acknowledgement.} Data used in this work were obtained on
+20 August 2026 from the Parkinson's Progression Markers Initiative (PPMI)
+database (\url{https://www.ppmi-info.org}), RRID:SCR\_006431. PPMI is funded by
+the Michael J.\ Fox Foundation for Parkinson's Research and funding partners.\par}
+
+% -----------------------------------------------------------------------------
+\begin{thebibliography}{9}\small
+\setlength{\itemsep}{1pt}
+\bibitem{jankovic} J.~Jankovic et al. Variable expression of Parkinson's
+  disease: a base-line analysis of the DATATOP cohort.
+  \emph{Neurology}, 40:1529--1534, 1990.
+\bibitem{simuni} T.~Simuni et al. How stable are Parkinson's disease subtypes
+  in de novo patients: analysis of the PPMI cohort?
+  \emph{Parkinsonism Relat.\ Disord.}, 28:62--67, 2016.
+\bibitem{prime} M.~Prime et al. Differentiating Parkinson disease subtypes
+  using clinical balance measures.
+  \emph{J.\ Neurol.\ Phys.\ Ther.}, 44:34--41, 2020.
+\bibitem{stebbins} G.~T.~Stebbins et al. How to identify tremor dominant and
+  postural instability/gait difficulty groups with the MDS-UPDRS.
+  \emph{Mov.\ Disord.}, 28:668--670, 2013.
+\bibitem{goetz} C.~G.~Goetz et al. Movement Disorder Society-sponsored
+  revision of the Unified Parkinson's Disease Rating Scale (MDS-UPDRS).
+  \emph{Mov.\ Disord.}, 23:2129--2170, 2008.
+\bibitem{marek} K.~Marek et al. The Parkinson Progression Marker Initiative
+  (PPMI). \emph{Prog.\ Neurobiol.}, 95:629--635, 2011.
+\bibitem{jackson} C.~H.~Jackson et al. Multistate Markov models for disease
+  progression with classification error.
+  \emph{J.\ R.\ Stat.\ Soc.\ D}, 52:193--209, 2003.
+\end{thebibliography}
+
+\end{document}
